@@ -162,7 +162,20 @@ std::string Verify::build_expected_seq(const VerifySV& sv,
 
 	std::string expected;
 
-	if (sv.svtype == "DEL")
+	// VCF symbolic alleles are hierarchical: a subtype is a specialisation of its
+	// parent, and a reader that does not know the subtype falls back to the parent
+	// (DUP:TANDEM -> DUP, INS:ME -> INS). Dispatch on the parent so a compound
+	// SVTYPE is not treated as an unknown type.
+	//
+	// The fallback is applied to DEL, INS and DUP only. Those branches either use
+	// the ALT sequence as written or decline the record, so collapsing a subtype
+	// cannot produce a wrong verdict. INV is matched exactly, because it is the
+	// one branch that rebuilds the allele from the reference: a non-standard
+	// subtype such as INV:DUP is an inserted reverse-complemented copy, not an
+	// in-place inversion, and rebuilding it as one would fail a correct call.
+	std::string base_type = sv.svtype.substr(0, sv.svtype.find(':'));
+
+	if (base_type == "DEL")
 	{
 		// anchor + skip deleted region + downstream
 		std::string anchor = sv.ref.empty() ? "" : sv.ref.substr(0, 1);
@@ -172,8 +185,14 @@ std::string Verify::build_expected_seq(const VerifySV& sv,
 		std::string downstream = chrom_seq.substr(ds_start, ds_end - ds_start);
 		expected = upstream + anchor + downstream;
 	}
-	else if (sv.svtype == "INS" || sv.svtype == "DUP")
+	else if (base_type == "INS" || base_type == "DUP")
 	{
+		// Insertions and duplications need the inserted sequence spelled out in
+		// ALT. We deliberately do not infer a duplicated interval from POS/END:
+		// the breakpoints of a tandem duplication are often ambiguous in the
+		// repetitive sequence where such events arise, and a plain <DUP> need not
+		// even be tandem, so a reconstruction from coordinates would be testing an
+		// assumption as much as the call.
 		if (sv.alt.empty() || sv.alt[0] == '<') { reason = "symbolic_ins_dup_unsupported"; return ""; }
 		if (sv.alt.size() <= 1) { reason = "alt_too_short"; return ""; }
 		int ds_start = start + (int)sv.ref.size();
