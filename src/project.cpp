@@ -273,7 +273,7 @@ std::vector<ProjectedSV> Project::parse_paf(const std::string& paf_path, int hap
 				// Same SV, different svtigs -> merge svtig list using pipe separator
 				// (VCF Number=1 String fields cannot contain commas — they would be parsed as list)
 				const size_t SVTIG_LIST_MAX = 200;
-				if (p.svtig_name.find(sv.svtig_name) == std::string::npos)
+				if (("|" + p.svtig_name + "|").find("|" + sv.svtig_name + "|") == std::string::npos)
 				{
 					p.support_count++;
 					if (p.svtig_name.size() < SVTIG_LIST_MAX)
@@ -727,6 +727,13 @@ std::vector<ProjectedSV> Project::merge_haplotypes(std::vector<ProjectedSV>& h1_
 			// homozygous: take H1 record (sequences usually nearly identical; pick one)
 			ProjectedSV sv = h1_svs[best_idx];
 			sv.haplo = 3;
+			sv.support_count += sv2.support_count;
+			if (!sv2.svtig_name.empty())
+			{
+				if (!sv.svtig_name.empty())
+					sv.svtig_name += "|";
+				sv.svtig_name += sv2.svtig_name;
+			}
 			merged.push_back(sv);
 			h1_matched.insert(best_idx);
 		}
