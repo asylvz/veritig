@@ -611,8 +611,8 @@ void Project::classify_dups(std::vector<ProjectedSV>& events, parameters& params
 }
 
 
-// Flag an INS/DUP as ambiguous when its inserted sequence sits in a repeat: such calls
-// are often minimap2 artefacts in tandem-repeat regions. Count k-mer abundances of S
+// Flag an INS/DUP as ambiguous when its inserted sequence sits in a repeat: the call then
+// lies in a repeat and its exact allele is uncertain. Count k-mer abundances of S
 // against a +/- max(window_factor*|S|, ambig_min_window) reference window; if the median
 // abundance >= ambig_threshold, set sv.ambig (written as FILTER=Ambig).
 void Project::flag_ambiguous_repeats(std::vector<ProjectedSV>& events, parameters& params)
@@ -862,7 +862,7 @@ void Project::write_vcf(const std::vector<ProjectedSV>& svs, parameters& params)
 	fp << "##fileformat=VCFv4.2\n";
 	fp << "##source=veritig-project\n";
 	fp << "##FILTER=<ID=PASS,Description=\"All filters passed\">\n";
-	fp << "##FILTER=<ID=Ambig,Description=\"Inserted sequence has high k-mer abundance in flanking ref window; likely alignment artefact in repeat-rich region\">\n";
+	fp << "##FILTER=<ID=Ambig,Description=\"Inserted sequence has high k-mer abundance in flanking ref window, so the call lies in a repeat and its exact allele is uncertain\">\n";
 	fp << "##FILTER=<ID=Untagged,Description=\"Call derived only from SVarp untagged (unphased) svtigs; default GT=1|1 should be confirmed via sequence-level verification\">\n";
 
 	// Emit ##contig=<ID=...,length=...> from reference .fai (if present)
