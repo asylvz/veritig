@@ -403,7 +403,7 @@ void Concordance::write_report(parameters& params)
 	std::string report_path = params.log_path + params.sample_name + ".svtig.report.tsv";
 	std::ofstream fp(report_path);
 
-	fp << "svtig_name\tsvtig_size\thaplotype\tcombined_map_ratio\taln_identity\tmapq\tedit_dist\taln_score\tins_count\tdel_count\tsv_count\tsv_type\tconcordant\tveriscore\n";
+	fp << "svtig_name\tsvtig_size\thaplotype\tcombined_map_ratio\taln_identity\tmapq\tedit_dist\taln_score\tins_count\tdel_count\tsv_count\tsv_type\tconcordant\tveriscore\tselected\n";
 
 	for (auto& res : results)
 	{
@@ -421,6 +421,7 @@ void Concordance::write_report(parameters& params)
 			<< "\t" << res.sv_type
 			<< "\t" << (res.concordant ? "yes" : "no")
 			<< "\t" << res.veriscore
+			<< "\t" << (res.selected ? "yes" : "no")
 			<< "\n";
 	}
 }
@@ -476,6 +477,32 @@ void Concordance::run(parameters& params)
 			}
 		}
 	}
+
+	// Per-svtig selection. The svtig1/svtig2 labels and the assemblies' H1/H2 labels can come
+	// from independent phasing. They then correspond at best in blocks, and a svtig tagged H1
+	// may belong to the assembly's H2. For each svtig one of its rows is marked "selected": the row on which it is
+	// concordant or, if it is concordant on both haplotypes or on neither, the row with the
+	// higher VeriScore (the H1 row on an exact tie). A svtig with no alignment has a single
+	// "unmapped" row, which is selected. The selected rows give one row per svtig.
+	struct Selection { int idx = -1; int n_concordant = 0; };
+	std::map<std::string, Selection> selection[2];   // [0] svtig1, [1] svtig2; key: svtig name
+	for (size_t i = 0; i < results.size(); i++)
+	{
+		SvtigResult& r = results[i];
+		int set;
+		if (r.haplotype.compare(0, 7, "svtig1_") == 0) set = 0;
+		else if (r.haplotype.compare(0, 7, "svtig2_") == 0) set = 1;
+		else { r.selected = true; continue; }
+		Selection& s = selection[set][r.name];
+		if (r.concordant) s.n_concordant++;
+		if (s.idx < 0) { s.idx = (int)i; continue; }
+		const SvtigResult& cur = results[s.idx];
+		if (r.concordant != cur.concordant ? r.concordant : r.veriscore > cur.veriscore)
+			s.idx = (int)i;
+	}
+	for (int set = 0; set < 2; set++)
+		for (auto& kv : selection[set])
+			results[kv.second.idx].selected = true;
 
 	write_report(params);
 
@@ -534,56 +561,51 @@ void Concordance::run(parameters& params)
 		fp_conc << "median_veriscore\t" << median_vs << "\n";
 	}
 
-	// Better haplotype per svtig. The svtig1/svtig2 labels and the assemblies' H1/H2 labels come
-	// from independent phasing, so a svtig tagged H1 need not belong to the assembly's H1. Each
-	// svtig is therefore also summarised once, from the haplotype on which it is concordant or,
-	// failing that or on a tie, the one on which its VeriScore is higher. These lines are
-	// appended after the existing ones, which are unchanged.
+	// Per-svtig summary, from the selection above. "both" counts the svtigs concordant with both
+	// haplotypes, "either" those concordant with at least one: the rate to report when the svtig
+	// labels and the assembly labels are not known to correspond. The VeriScore lines take one
+	// value per svtig, from its selected row, and leave out svtigs with no alignment. These
+	// lines follow the existing ones, which are unchanged.
 	{
-		struct Pick { bool concordant; double veriscore; };
-		std::map<std::string, Pick> pick[2];   // [0] svtig1, [1] svtig2; key: svtig name
-		for (auto& r : results)
-		{
-			int set;
-			if (r.haplotype.compare(0, 7, "svtig1_") == 0) set = 0;
-			else if (r.haplotype.compare(0, 7, "svtig2_") == 0) set = 1;
-			else continue;   // no alignment to either haplotype
-			Pick p = { r.concordant, r.veriscore };
-			auto it = pick[set].find(r.name);
-			if (it == pick[set].end())
-				pick[set][r.name] = p;
-			else if (p.concordant != it->second.concordant ? p.concordant : p.veriscore > it->second.veriscore)
-				it->second = p;
-		}
-
 		int totals[2] = { h1_count, h2_count };
-		std::vector<double> better_vs;
-		std::cerr << "  better haplotype per svtig (concordant on either, else higher VeriScore):\n";
-		for (int s = 0; s < (params.phase ? 2 : 1); s++)
+		int n_sets = params.phase ? 2 : 1;
+		int all_either = 0, all_total = 0;
+		std::vector<double> per_svtig_vs;
+		auto pct = [](int n, int tot) { return tot ? (n / (double)tot) * 100 : 0.0; };
+		std::cerr << "  per svtig (both: concordant with both haplotypes, either: with at least one):\n";
+		for (int s = 0; s < n_sets; s++)
 		{
-			int conc = 0;
-			for (auto& kv : pick[s])
+			int both = 0, either = 0;
+			for (auto& kv : selection[s])
 			{
-				if (kv.second.concordant) conc++;
-				better_vs.push_back(kv.second.veriscore);
+				if (kv.second.n_concordant == 2) both++;
+				if (kv.second.n_concordant >= 1) either++;
+				per_svtig_vs.push_back(results[kv.second.idx].veriscore);
 			}
 			std::string set_name = (s == 0) ? "svtig1" : "svtig2";
-			fp_conc << set_name << "\tbetter\t" << conc << "\t" << totals[s] << "\t"
-				<< (totals[s] ? (conc / (double)totals[s]) * 100 : 0.0) << "\n";
-			crow(set_name, "better", conc, totals[s]);
+			fp_conc << set_name << "\tboth\t" << both << "\t" << totals[s] << "\t" << pct(both, totals[s]) << "\n";
+			fp_conc << set_name << "\teither\t" << either << "\t" << totals[s] << "\t" << pct(either, totals[s]) << "\n";
+			crow(set_name, "both", both, totals[s]);
+			crow(set_name, "either", either, totals[s]);
+			all_either += either;
+			all_total += totals[s];
 		}
-		if (!better_vs.empty())
+		if (n_sets == 2)
 		{
-			std::sort(better_vs.begin(), better_vs.end());
+			fp_conc << "all\teither\t" << all_either << "\t" << all_total << "\t" << pct(all_either, all_total) << "\n";
+			crow("all", "either", all_either, all_total);
+		}
+		if (!per_svtig_vs.empty())
+		{
+			std::sort(per_svtig_vs.begin(), per_svtig_vs.end());
 			double sum = 0.0;
-			for (double v : better_vs) sum += v;
-			double mean_b = sum / better_vs.size();
-			double median_b = (better_vs.size() % 2 == 0)
-				? (better_vs[better_vs.size()/2 - 1] + better_vs[better_vs.size()/2]) / 2.0
-				: better_vs[better_vs.size()/2];
-			std::cerr << "  VeriScore (better haplotype): mean=" << mean_b << ", median=" << median_b << "\n";
-			fp_conc << "mean_veriscore_better\t" << mean_b << "\n";
-			fp_conc << "median_veriscore_better\t" << median_b << "\n";
+			for (double v : per_svtig_vs) sum += v;
+			size_t n = per_svtig_vs.size();
+			double mean_p = sum / n;
+			double median_p = (n % 2 == 0) ? (per_svtig_vs[n/2 - 1] + per_svtig_vs[n/2]) / 2.0 : per_svtig_vs[n/2];
+			std::cerr << "  VeriScore per svtig: mean=" << mean_p << ", median=" << median_p << "\n";
+			fp_conc << "mean_veriscore_per_svtig\t" << mean_p << "\n";
+			fp_conc << "median_veriscore_per_svtig\t" << median_p << "\n";
 		}
 	}
 

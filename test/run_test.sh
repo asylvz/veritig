@@ -51,6 +51,14 @@ echo ""
 echo "=== Concordance ==="
 cat "$OUT_DIR/veritig_results/test.svtig.concordance.tsv"
 
+# Per-svtig summary: 5 of the 6 svtigs are concordant with at least one haplotype, 1 with both;
+# the report marks exactly one row per svtig, and for the svtig concordant on both it is the
+# row with the higher VeriScore (H2).
+assert_count "^svtig1[[:space:]]both[[:space:]]1[[:space:]]6[[:space:]]" "$OUT_DIR/veritig_results/test.svtig.concordance.tsv" 1
+assert_count "^svtig1[[:space:]]either[[:space:]]5[[:space:]]6[[:space:]]" "$OUT_DIR/veritig_results/test.svtig.concordance.tsv" 1
+assert_count "[[:space:]]yes$" "$OUT_DIR/veritig_results/test.svtig.report.tsv" 6
+assert_count "^svtig_no_sv[[:space:]].*svtig1_H2.*[[:space:]]yes$" "$OUT_DIR/veritig_results/test.svtig.report.tsv" 1
+
 echo ""
 echo "=== Test 2: concordance (--detailed output) ==="
 rm -rf "$OUT_DIR"
