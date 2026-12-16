@@ -4,6 +4,7 @@
 #include <sstream>
 #include <algorithm>
 #include <climits>
+#include <map>
 #include <set>
 #include "concordance.h"
 
@@ -531,6 +532,59 @@ void Concordance::run(parameters& params)
 		std::cerr << "  VeriScore: mean=" << mean_vs << ", median=" << median_vs << "\n";
 		fp_conc << "mean_veriscore\t" << mean_vs << "\n";
 		fp_conc << "median_veriscore\t" << median_vs << "\n";
+	}
+
+	// Better haplotype per svtig. The svtig1/svtig2 labels and the assemblies' H1/H2 labels come
+	// from independent phasing, so a svtig tagged H1 need not belong to the assembly's H1. Each
+	// svtig is therefore also summarised once, from the haplotype on which it is concordant or,
+	// failing that or on a tie, the one on which its VeriScore is higher. These lines are
+	// appended after the existing ones, which are unchanged.
+	{
+		struct Pick { bool concordant; double veriscore; };
+		std::map<std::string, Pick> pick[2];   // [0] svtig1, [1] svtig2; key: svtig name
+		for (auto& r : results)
+		{
+			int set;
+			if (r.haplotype.compare(0, 7, "svtig1_") == 0) set = 0;
+			else if (r.haplotype.compare(0, 7, "svtig2_") == 0) set = 1;
+			else continue;   // no alignment to either haplotype
+			Pick p = { r.concordant, r.veriscore };
+			auto it = pick[set].find(r.name);
+			if (it == pick[set].end())
+				pick[set][r.name] = p;
+			else if (p.concordant != it->second.concordant ? p.concordant : p.veriscore > it->second.veriscore)
+				it->second = p;
+		}
+
+		int totals[2] = { h1_count, h2_count };
+		std::vector<double> better_vs;
+		std::cerr << "  better haplotype per svtig (concordant on either, else higher VeriScore):\n";
+		for (int s = 0; s < (params.phase ? 2 : 1); s++)
+		{
+			int conc = 0;
+			for (auto& kv : pick[s])
+			{
+				if (kv.second.concordant) conc++;
+				better_vs.push_back(kv.second.veriscore);
+			}
+			std::string set_name = (s == 0) ? "svtig1" : "svtig2";
+			fp_conc << set_name << "\tbetter\t" << conc << "\t" << totals[s] << "\t"
+				<< (totals[s] ? (conc / (double)totals[s]) * 100 : 0.0) << "\n";
+			crow(set_name, "better", conc, totals[s]);
+		}
+		if (!better_vs.empty())
+		{
+			std::sort(better_vs.begin(), better_vs.end());
+			double sum = 0.0;
+			for (double v : better_vs) sum += v;
+			double mean_b = sum / better_vs.size();
+			double median_b = (better_vs.size() % 2 == 0)
+				? (better_vs[better_vs.size()/2 - 1] + better_vs[better_vs.size()/2]) / 2.0
+				: better_vs[better_vs.size()/2];
+			std::cerr << "  VeriScore (better haplotype): mean=" << mean_b << ", median=" << median_b << "\n";
+			fp_conc << "mean_veriscore_better\t" << mean_b << "\n";
+			fp_conc << "median_veriscore_better\t" << median_b << "\n";
+		}
 	}
 
 	std::cerr << "  Results written to " << params.log_path << "\n";
