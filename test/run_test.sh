@@ -51,13 +51,53 @@ echo ""
 echo "=== Concordance ==="
 cat "$OUT_DIR/veritig_results/test.svtig.concordance.tsv"
 
-# Per-svtig summary: 5 of the 6 svtigs are concordant with at least one haplotype, 1 with both;
+# Per-svtig summary: 5 of the 6 svtigs are concordant with the haplotype assigned to them, 1 with both;
 # the report marks exactly one row per svtig, and for the svtig concordant on both it is the
 # row with the higher VeriScore (H2).
 assert_count "^svtig1[[:space:]]both[[:space:]]1[[:space:]]6[[:space:]]" "$OUT_DIR/veritig_results/test.svtig.concordance.tsv" 1
-assert_count "^svtig1[[:space:]]either[[:space:]]5[[:space:]]6[[:space:]]" "$OUT_DIR/veritig_results/test.svtig.concordance.tsv" 1
+assert_count "^svtig1[[:space:]]assigned[[:space:]]5[[:space:]]6[[:space:]]" "$OUT_DIR/veritig_results/test.svtig.concordance.tsv" 1
 assert_count "[[:space:]]yes$" "$OUT_DIR/veritig_results/test.svtig.report.tsv" 6
 assert_count "^svtig_no_sv[[:space:]].*svtig1_H2.*[[:space:]]yes$" "$OUT_DIR/veritig_results/test.svtig.report.tsv" 1
+
+echo ""
+echo "=== Test 1b: concordance --phase, svtigs of the same locus take different haplotypes ==="
+rm -rf "$OUT_DIR"
+mkdir -p "$OUT_DIR/veritig_results/paf"
+cp "$TEST_DIR/phased_svtig1_H1.paf" "$OUT_DIR/veritig_results/paf/test.svtig.H1.paf"
+cp "$TEST_DIR/phased_svtig1_H2.paf" "$OUT_DIR/veritig_results/paf/test.svtig.H2.paf"
+cp "$TEST_DIR/phased_svtig2_H1.paf" "$OUT_DIR/veritig_results/paf/test.svtig2.H1.paf"
+cp "$TEST_DIR/phased_svtig2_H2.paf" "$OUT_DIR/veritig_results/paf/test.svtig2.H2.paf"
+
+$VERITIG --concordance --phase \
+    --h1 dummy_h1.fa \
+    --h2 dummy_h2.fa \
+    --svtig1 "$TEST_DIR/phased_h1_svtigs.fa" \
+    --svtig2 "$TEST_DIR/phased_h2_svtigs.fa" \
+    --skip-mapping \
+    --out "$OUT_DIR/" \
+    --sample test \
+    --threads 4
+
+cat "$OUT_DIR/veritig_results/test.svtig.report.tsv"
+cat "$OUT_DIR/veritig_results/test.svtig.concordance.tsv"
+
+# locA: H1-locA fits both haplotypes (best on H2) and H2-locA fits H2 only, so H1-locA takes H1
+#       and both are concordant. The single best match alone would send H1-locA to H2.
+# locB: both svtigs fit H1 only. The best match (H1-locB on H1) decides, H2-locB takes H2 and is
+#       not concordant: the two svtigs of a locus are never both credited to the same haplotype.
+# solo: no svtig in the other set, fits H2 only, so it is assigned to H2.
+PREP="$OUT_DIR/veritig_results/test.svtig.report.tsv"
+PCONC="$OUT_DIR/veritig_results/test.svtig.concordance.tsv"
+assert_count "^H1-locA[[:space:]].*svtig1_H1.*[[:space:]]yes$" "$PREP" 1
+assert_count "^H2-locA[[:space:]].*svtig2_H2.*[[:space:]]yes$" "$PREP" 1
+assert_count "^H1-locB[[:space:]].*svtig1_H1.*[[:space:]]yes$" "$PREP" 1
+assert_count "^H2-locB[[:space:]].*svtig2_H2.*[[:space:]]no[[:space:]].*[[:space:]]yes$" "$PREP" 1
+assert_count "^H1-solo[[:space:]].*svtig1_H2.*[[:space:]]yes$" "$PREP" 1
+assert_count "[[:space:]]yes$" "$PREP" 5
+assert_count "^svtig1[[:space:]]assigned[[:space:]]3[[:space:]]3[[:space:]]" "$PCONC" 1
+assert_count "^svtig2[[:space:]]assigned[[:space:]]1[[:space:]]2[[:space:]]" "$PCONC" 1
+assert_count "^all[[:space:]]assigned[[:space:]]4[[:space:]]5[[:space:]]" "$PCONC" 1
+assert_count "^paired_loci[[:space:]]2$" "$PCONC" 1
 
 echo ""
 echo "=== Test 2: concordance (--detailed output) ==="

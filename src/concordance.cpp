@@ -478,14 +478,29 @@ void Concordance::run(parameters& params)
 		}
 	}
 
-	// Per-svtig selection. The svtig1/svtig2 labels and the assemblies' H1/H2 labels can come
-	// from independent phasing. They then correspond at best in blocks, and a svtig tagged H1
-	// may belong to the assembly's H2. For each svtig one of its rows is marked "selected": the row on which it is
-	// concordant or, if it is concordant on both haplotypes or on neither, the row with the
-	// higher VeriScore (the H1 row on an exact tie). A svtig with no alignment has a single
-	// "unmapped" row, which is selected. The selected rows give one row per svtig.
-	struct Selection { int idx = -1; int n_concordant = 0; };
-	std::map<std::string, Selection> selection[2];   // [0] svtig1, [1] svtig2; key: svtig name
+	// Haplotype assignment, one haplotype per svtig.
+	//
+	// The svtig1/svtig2 labels and the assemblies' H1/H2 labels can come from independent
+	// phasing. They then correspond at best in blocks, and a svtig tagged H1 may belong to the
+	// assembly's H2. Each svtig is therefore compared with both haplotypes and assigned to one.
+	//
+	// A svtig on its own (its locus has no svtig in the other set) is assigned to the haplotype
+	// on which it is concordant or, if it is concordant on both or on neither, the one with the
+	// higher VeriScore (H1 on an exact tie).
+	//
+	// Two svtigs of the same locus, one in each set, are the two copies of that locus, so they
+	// cannot both be the same assembly haplotype: one takes H1 and the other H2. Of the two ways
+	// to do this, the one under which both svtigs are concordant is taken. If that holds for
+	// both ways or for neither, the single best match (the highest VeriScore of the four
+	// comparisons) fixes its svtig, and the partner takes the other haplotype. Svtigs of the
+	// same locus are recognised by name: the names are equal once a leading "H1-" or "H2-" is
+	// removed, which is how SVarp names them.
+	//
+	// The row of the assigned haplotype is marked "selected". A paired svtig with no alignment
+	// to the haplotype it is assigned to has no selected row. A svtig with no alignment at all
+	// has a single "unmapped" row, which is selected.
+	struct SvtigRows { int row[2] = { -1, -1 }; int chosen = -1; };   // row[0]: against H1, row[1]: against H2
+	std::map<std::string, SvtigRows> rows_of[2];                    // [0] svtig1, [1] svtig2; key: svtig name
 	for (size_t i = 0; i < results.size(); i++)
 	{
 		SvtigResult& r = results[i];
@@ -493,16 +508,55 @@ void Concordance::run(parameters& params)
 		if (r.haplotype.compare(0, 7, "svtig1_") == 0) set = 0;
 		else if (r.haplotype.compare(0, 7, "svtig2_") == 0) set = 1;
 		else { r.selected = true; continue; }
-		Selection& s = selection[set][r.name];
-		if (r.concordant) s.n_concordant++;
-		if (s.idx < 0) { s.idx = (int)i; continue; }
-		const SvtigResult& cur = results[s.idx];
-		if (r.concordant != cur.concordant ? r.concordant : r.veriscore > cur.veriscore)
-			s.idx = (int)i;
+		rows_of[set][r.name].row[r.haplotype.back() == '2' ? 1 : 0] = (int)i;
+	}
+	auto is_conc = [&](int idx) { return idx >= 0 && results[idx].concordant; };
+	auto vs_of = [&](int idx) { return idx >= 0 ? results[idx].veriscore : -1.0; };
+
+	for (int set = 0; set < 2; set++)
+		for (auto& kv : rows_of[set])
+		{
+			SvtigRows& s = kv.second;
+			int a = s.row[0], b = s.row[1];
+			if (a < 0) s.chosen = b;
+			else if (b < 0) s.chosen = a;
+			else if (is_conc(a) != is_conc(b)) s.chosen = is_conc(a) ? a : b;
+			else s.chosen = vs_of(b) > vs_of(a) ? b : a;
+		}
+
+	int paired_loci = 0;
+	if (params.phase)
+	{
+		auto locus_of = [](const std::string& name) {
+			return (name.compare(0, 3, "H1-") == 0 || name.compare(0, 3, "H2-") == 0) ? name.substr(3) : name;
+		};
+		std::map<std::string, std::vector<std::string>> by_locus[2];
+		for (int set = 0; set < 2; set++)
+			for (auto& kv : rows_of[set])
+				by_locus[set][locus_of(kv.first)].push_back(kv.first);
+		for (auto& kv : by_locus[0])
+		{
+			auto it = by_locus[1].find(kv.first);
+			if (it == by_locus[1].end() || kv.second.size() != 1 || it->second.size() != 1)
+				continue;
+			SvtigRows& a = rows_of[0][kv.second[0]];
+			SvtigRows& b = rows_of[1][it->second[0]];
+			paired_loci++;
+			int straight = (int)is_conc(a.row[0]) + (int)is_conc(b.row[1]);   // a with H1, b with H2
+			int cross = (int)is_conc(a.row[1]) + (int)is_conc(b.row[0]);      // a with H2, b with H1
+			bool use_straight;
+			if (straight != cross)
+				use_straight = straight > cross;
+			else
+				use_straight = std::max(vs_of(a.row[0]), vs_of(b.row[1])) >= std::max(vs_of(a.row[1]), vs_of(b.row[0]));
+			a.chosen = use_straight ? a.row[0] : a.row[1];
+			b.chosen = use_straight ? b.row[1] : b.row[0];
+		}
 	}
 	for (int set = 0; set < 2; set++)
-		for (auto& kv : selection[set])
-			results[kv.second.idx].selected = true;
+		for (auto& kv : rows_of[set])
+			if (kv.second.chosen >= 0)
+				results[kv.second.chosen].selected = true;
 
 	write_report(params);
 
@@ -561,39 +615,39 @@ void Concordance::run(parameters& params)
 		fp_conc << "median_veriscore\t" << median_vs << "\n";
 	}
 
-	// Per-svtig summary, from the selection above. "both" counts the svtigs concordant with both
-	// haplotypes, "either" those concordant with at least one: the rate to report when the svtig
-	// labels and the assembly labels are not known to correspond. The VeriScore lines take one
-	// value per svtig, from its selected row, and leave out svtigs with no alignment. These
-	// lines follow the existing ones, which are unchanged.
+	// Per-svtig summary, from the assignment above. "both" counts the svtigs concordant with both
+	// haplotypes, "assigned" those concordant with the haplotype assigned to them: the rate to
+	// report when the svtig labels and the assembly labels are not known to correspond. The
+	// VeriScore lines take one value per svtig, from its selected row. These lines follow the
+	// existing ones, which are unchanged.
 	{
 		int totals[2] = { h1_count, h2_count };
 		int n_sets = params.phase ? 2 : 1;
-		int all_either = 0, all_total = 0;
+		int all_assigned = 0, all_total = 0;
 		std::vector<double> per_svtig_vs;
 		auto pct = [](int n, int tot) { return tot ? (n / (double)tot) * 100 : 0.0; };
-		std::cerr << "  per svtig (both: concordant with both haplotypes, either: with at least one):\n";
+		std::cerr << "  per svtig (both: concordant with both haplotypes, assigned: with the haplotype assigned to it):\n";
 		for (int s = 0; s < n_sets; s++)
 		{
-			int both = 0, either = 0;
-			for (auto& kv : selection[s])
+			int both = 0, assigned = 0;
+			for (auto& kv : rows_of[s])
 			{
-				if (kv.second.n_concordant == 2) both++;
-				if (kv.second.n_concordant >= 1) either++;
-				per_svtig_vs.push_back(results[kv.second.idx].veriscore);
+				if (is_conc(kv.second.row[0]) && is_conc(kv.second.row[1])) both++;
+				if (is_conc(kv.second.chosen)) assigned++;
+				if (kv.second.chosen >= 0) per_svtig_vs.push_back(vs_of(kv.second.chosen));
 			}
 			std::string set_name = (s == 0) ? "svtig1" : "svtig2";
 			fp_conc << set_name << "\tboth\t" << both << "\t" << totals[s] << "\t" << pct(both, totals[s]) << "\n";
-			fp_conc << set_name << "\teither\t" << either << "\t" << totals[s] << "\t" << pct(either, totals[s]) << "\n";
+			fp_conc << set_name << "\tassigned\t" << assigned << "\t" << totals[s] << "\t" << pct(assigned, totals[s]) << "\n";
 			crow(set_name, "both", both, totals[s]);
-			crow(set_name, "either", either, totals[s]);
-			all_either += either;
+			crow(set_name, "assigned", assigned, totals[s]);
+			all_assigned += assigned;
 			all_total += totals[s];
 		}
 		if (n_sets == 2)
 		{
-			fp_conc << "all\teither\t" << all_either << "\t" << all_total << "\t" << pct(all_either, all_total) << "\n";
-			crow("all", "either", all_either, all_total);
+			fp_conc << "all\tassigned\t" << all_assigned << "\t" << all_total << "\t" << pct(all_assigned, all_total) << "\n";
+			crow("all", "assigned", all_assigned, all_total);
 		}
 		if (!per_svtig_vs.empty())
 		{
@@ -606,6 +660,11 @@ void Concordance::run(parameters& params)
 			std::cerr << "  VeriScore per svtig: mean=" << mean_p << ", median=" << median_p << "\n";
 			fp_conc << "mean_veriscore_per_svtig\t" << mean_p << "\n";
 			fp_conc << "median_veriscore_per_svtig\t" << median_p << "\n";
+		}
+		if (n_sets == 2)
+		{
+			std::cerr << "  loci with a svtig in both sets (assigned to different haplotypes): " << paired_loci << "\n";
+			fp_conc << "paired_loci\t" << paired_loci << "\n";
 		}
 	}
 

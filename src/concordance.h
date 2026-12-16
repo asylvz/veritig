@@ -22,7 +22,7 @@ struct SvtigResult
 	bool concordant = false;
 	double veriscore = 0.0;
 	std::string haplotype;
-	bool selected = false;   // the row used for this svtig in the per-svtig summary
+	bool selected = false;   // the row of the haplotype this svtig is assigned to
 };
 
 class Concordance
