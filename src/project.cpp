@@ -63,12 +63,8 @@ std::map<std::string, std::string> Project::load_fasta(const std::string& fasta_
 }
 
 
-// Parse the cs:Z: tag and emit >=min_svlen INS/DEL events.
-// cs short-form grammar:
-//   :N     -> N identical bases (advances ref and query by N)
-//   *xy    -> substitution of x to y (advances ref and query by 1)
-//   +seq   -> insertion in query (advances query by len(seq))
-//   -seq   -> deletion from ref (advances ref by len(seq))
+// INS and DEL of at least min_svlen from the cs tag.
+// cs ops: ":N" match, "*xy" substitution, "+seq" insertion, "-seq" deletion.
 static void extract_svs_from_cs(const std::string& cs, int tgt_start,
                                 const std::string& chrom, const std::string& svtig_name,
                                 int mapq, int haplo, int min_svlen,
@@ -238,12 +234,11 @@ std::vector<ProjectedSV> Project::parse_paf(const std::string& paf_path, int hap
 				unmapped_out->push_back(kv.first);
 	}
 
-	// Within-svtig clustering: merge fragmented events from same svtig (e.g. tandem-repeat artefacts)
+	// Join fragmented events of the same svtig.
 	svs = cluster_within_svtig(svs, params.cluster_window, params.cluster_size_ratio);
 
-	// Tolerance-based dedup across svtigs (within same haplotype):
-	// Two events are merged if same chrom + svtype, |pos diff| <= pos_tol, |size diff| <= size_tol * larger.
-	// When merged, kept record's svtig_name accumulates the svtig list (comma-separated) and support_count increments.
+	// Keep one record for the same event seen in several svtigs
+	// (same contig and type, within pos_tol and size_tol).
 	std::sort(svs.begin(), svs.end(), [](const ProjectedSV& a, const ProjectedSV& b) {
 		if (a.chrom != b.chrom) return a.chrom < b.chrom;
 		if (a.svtype != b.svtype) return a.svtype < b.svtype;
@@ -259,8 +254,7 @@ std::vector<ProjectedSV> Project::parse_paf(const std::string& paf_path, int hap
 	for (auto& sv : svs)
 	{
 		bool merged = false;
-		// Compare against all recent dedup records on the same chrom+svtype within pos_tol.
-		// Since input is sorted by (chrom, svtype, pos, svlen), we walk back through tail.
+		// Input is sorted, so walk back from the end of dedup.
 		for (int i = (int)dedup.size() - 1; i >= 0; i--)
 		{
 			ProjectedSV& p = dedup[i];
@@ -271,8 +265,7 @@ std::vector<ProjectedSV> Project::parse_paf(const std::string& paf_path, int hap
 			int size_max = std::max(p.svlen, sv.svlen);
 			if (size_max > 0 && (double)size_diff / size_max <= size_tol)
 			{
-				// Same SV, different svtigs -> merge svtig list using pipe separator
-				// (VCF Number=1 String fields cannot contain commas — they would be parsed as list)
+				// Join svtig names with '|': a comma would split the INFO value.
 				const size_t SVTIG_LIST_MAX = 200;
 				if (("|" + p.svtig_name + "|").find("|" + sv.svtig_name + "|") == std::string::npos)
 				{
@@ -301,11 +294,8 @@ std::vector<ProjectedSV> Project::parse_paf(const std::string& paf_path, int hap
 }
 
 
-// Extract INS from unaligned query gaps (soft-clips and inter-alignment gaps).
-// Each svtig's alignments are sorted by query position; a gap >= min_split_svlen is
-// emitted as an INS anchored at the adjacent ref position. Internal gaps must be same
-// chrom/strand within max_split_distance; strand flips (INV) and cross-chrom (TRA) are
-// left for other passes.
+// INV from three-segment split alignments. With --split-ins, also INS from
+// query gaps between two alignments on the same contig and strand.
 std::vector<ProjectedSV> Project::extract_split_ins(
     const std::map<std::string, std::vector<AlignmentRecord>>& svtig_alns,
     const std::map<std::string, std::string>& svtig_seqs,
@@ -333,9 +323,8 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 		auto seq_it = svtig_seqs.find(svtig_name);
 		bool have_seq = (seq_it != svtig_seqs.end() && (int)seq_it->second.size() == q_len);
 
-		// Helper to emit one INS candidate for a query gap [q_lo, q_hi) anchored at ref_pos (1-based).
-		// strand is the strand both flanking alignments share; on '-' the svtig aligns as its
-		// reverse complement, so the query gap must be flipped to reference orientation for ALT.
+		// One INS for the query gap [q_lo, q_hi) at ref_pos (1-based).
+		// On '-' the gap sequence is reverse-complemented.
 		auto emit_gap = [&](int q_lo, int q_hi, const std::string& chrom, int ref_pos_1b, int mapq, char strand) {
 			int gap_size = q_hi - q_lo;
 			if (gap_size < min_size) return;
@@ -359,17 +348,10 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 			out.push_back(sv);
 		};
 
-		// Soft-clip on a single alignment is intentionally NOT emitted as INS:
-		// the unaligned svtig portion has no anchoring evidence on the opposite side,
-		// so the true INS position on the reference cannot be localised. We only
-		// emit INS from internal gaps between two alignments (split-alignment case),
-		// where both flanks anchor the gap to a specific ref locus.
+		// A soft-clip at one alignment end is not called: nothing anchors its other side.
 
-		// First pass: detect 3-segment INV patterns (+, -, +) or (-, +, -).
-		// In a true inversion, minimap2 produces three adjacent alignments where the middle
-		// one is on the opposite strand. The INV reference span is bounded by the outer two
-		// alignments, NOT the reverse alignment's full span (which often extends past the
-		// real inversion when query content matches both strands locally).
+		// Three-segment INV: (+,-,+) or (-,+,-). The breakpoints are the inner ends
+		// of the two outer alignments.
 		for (size_t i = 0; i + 2 < alns.size(); i++)
 		{
 			const AlignmentRecord& A = alns[i];
@@ -380,13 +362,12 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 			// require A,C same strand and B opposite
 			if (A.strand != C.strand || A.strand == B.strand) continue;
 
-			// INV bounded by (A.t_end .. C.t_start) when A,C are forward (the typical case)
-			// or by the equivalent when A,C are reverse.
+			// INV spans A.t_end .. C.t_start, or C.t_end .. A.t_start on '-'.
 			int inv_start, inv_end;
 			if (A.strand == '+')
 			{
-				inv_start = A.t_end;     // 0-based last aligned ref base of A; 1-based start of inversion = A.t_end + 1; we use A.t_end as 1-based anchor
-				inv_end   = C.t_start;   // 1-based last inverted ref base = C.t_start
+				inv_start = A.t_end;     // 1-based anchor base
+				inv_end   = C.t_start;   // 1-based last inverted base
 			}
 			else
 			{
@@ -395,8 +376,7 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 			}
 			if (inv_end <= inv_start) continue;
 			int inv_svlen = inv_end - inv_start;
-			// INV uses --min-svlen (default 50), NOT --min-split-svlen which is for soft-clip
-			// artefacts. INV from 3-segment pattern has unambiguous breakpoints.
+			// INV uses --min-svlen, not --min-split-svlen.
 			if (inv_svlen < params.min_svlen) continue;
 
 			ProjectedSV sv;
@@ -414,9 +394,7 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 		}
 
 
-		// Second pass: pairwise transitions for INS (same strand, query gap).
-		// Off by default: most accepted pairs skip kilobases of reference, which is not a
-		// simple insertion. Enable with --split-ins.
+		// INS from the query gap between two same-strand alignments. Only with --split-ins.
 		for (size_t i = 1; params.split_ins && i < alns.size(); i++)
 		{
 			const AlignmentRecord& L = alns[i - 1];
@@ -428,9 +406,7 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 				continue;
 			}
 
-			// Strand-flip in pairwise: INV emitted only from 3-segment pattern above.
-			// 2-segment INVs (without flanking forward alignment on the other side) have
-			// ambiguous breakpoints that produce many FPs in benchmarks.
+			// A single strand flip is not called: INV needs three segments.
 			if (L.strand != R.strand)
 			{
 				n_inv_skipped++;
@@ -448,9 +424,7 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 				continue;
 			}
 
-			// Anchor at the ref base where the left alignment ends in query order (1-based).
-			// On the minus strand the query advances as the reference retreats, so that is
-			// t_start, not t_end. L and R share a strand here (flips are skipped above).
+			// Anchor: where the left alignment ends in query order (t_start on '-').
 			int anchor = (L.strand == '+') ? L.t_end : L.t_start;
 			emit_gap(L.q_end, R.q_start, L.t_chrom, anchor, std::max(L.mapq, R.mapq), L.strand);
 		}
@@ -464,15 +438,14 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 }
 
 
-// Merge fragmented events within the same svtig: same SVTYPE, gap <= window, similar size.
-// Conservative: only events with size_min/size_max >= ratio are merged.
-// Skipped if window <= 0.
+// Join events of one svtig and type that lie within `window` bp and have
+// size ratio >= size_ratio. Off when window <= 0.
 std::vector<ProjectedSV> Project::cluster_within_svtig(std::vector<ProjectedSV>& events, int window, double size_ratio)
 {
 	if (window <= 0 || events.empty())
 		return events;
 
-	// Group by (svtig_name, chrom, svtype). Same type only — DEL+INS pairs stay separate.
+	// Group by svtig, contig and type.
 	std::map<std::tuple<std::string, std::string, char>, std::vector<ProjectedSV>> groups;
 	for (auto& ev : events)
 		groups[{ev.svtig_name, ev.chrom, ev.svtype}].push_back(ev);
@@ -494,8 +467,7 @@ std::vector<ProjectedSV> Project::cluster_within_svtig(std::vector<ProjectedSV>&
 		for (size_t i = 1; i < group.size(); i++)
 		{
 			const ProjectedSV& nxt = group[i];
-			// Reference-space gap between events:
-			// DEL consumes ref bases (span = svlen), INS consumes 0 ref bases
+			// Gap on the reference: a DEL ends at pos + svlen, an INS at pos.
 			int end_curr = current.pos + (current.svtype == 'D' ? current.svlen : 0);
 			int gap = nxt.pos - end_curr;
 			double smin = std::min((double)current.svlen, (double)nxt.svlen);
@@ -513,7 +485,7 @@ std::vector<ProjectedSV> Project::cluster_within_svtig(std::vector<ProjectedSV>&
 				{
 					// DEL: span = leftmost_pos to rightmost_end
 					current.svlen = new_end - current.pos;
-					// REF sequence content unknown for the gap region; placeholder: anchor + N's
+					// REF is written as N's
 					current.ref_base = "N" + std::string(current.svlen, 'N');
 				}
 				else
@@ -548,10 +520,8 @@ std::vector<ProjectedSV> Project::cluster_within_svtig(std::vector<ProjectedSV>&
 }
 
 
-// Relabel an INS as DUP when its inserted sequence S (length L) closely matches a
-// nearby reference copy: edlib HW-aligns S to a +/- factor*L window and relabels if
-// identity (1 - editDistance/L) >= dup_similarity. Post-hoc; only the svtype changes,
-// not pos/svlen/alt_seq.
+// Relabel an INS as DUP when its sequence is found in the reference within
+// +/- factor * L (edlib HW, identity >= dup_similarity). Only the type changes.
 void Project::classify_dups(std::vector<ProjectedSV>& events, parameters& params)
 {
 	if (ref_seqs.empty())
@@ -611,10 +581,8 @@ void Project::classify_dups(std::vector<ProjectedSV>& events, parameters& params
 }
 
 
-// Flag an INS/DUP as ambiguous when its inserted sequence sits in a repeat: the call then
-// lies in a repeat and its exact allele is uncertain. Count k-mer abundances of S
-// against a +/- max(window_factor*|S|, ambig_min_window) reference window; if the median
-// abundance >= ambig_threshold, set sv.ambig (written as FILTER=Ambig).
+// FILTER=Ambig for an INS/DUP whose k-mers are frequent in the reference window
+// around it (median count >= ambig_threshold).
 void Project::flag_ambiguous_repeats(std::vector<ProjectedSV>& events, parameters& params)
 {
 	if (ref_seqs.empty()) return;
@@ -700,7 +668,7 @@ std::vector<ProjectedSV> Project::merge_haplotypes(std::vector<ProjectedSV>& h1_
 
 	std::set<size_t> h1_matched;
 
-	// For each H2 sv, search candidates in same chrom+svtype within pos_tol; match if size also within tolerance
+	// Match each H2 event to the closest H1 event of the same type within tolerance.
 	for (auto& sv2 : h2_svs)
 	{
 		auto key = std::make_pair(sv2.chrom, sv2.svtype);
@@ -736,7 +704,7 @@ std::vector<ProjectedSV> Project::merge_haplotypes(std::vector<ProjectedSV>& h1_
 
 		if (best_idx != SIZE_MAX)
 		{
-			// homozygous: take H1 record (sequences usually nearly identical; pick one)
+			// homozygous: keep the H1 record
 			ProjectedSV sv = h1_svs[best_idx];
 			sv.haplo = 3;
 			sv.support_count += sv2.support_count;
@@ -772,12 +740,8 @@ std::vector<ProjectedSV> Project::merge_haplotypes(std::vector<ProjectedSV>& h1_
 }
 
 
-// Merge untagged (unphased) SVarp svtigs into an already-merged H1+H2 set.
-//   - If an untagged SV matches an existing call (chrom, svtype, ±pos_tol, size within tol):
-//       increment support_count, append svtig name -- the existing call already covers it.
-//   - If an untagged SV is novel (no match): emit as a homozygous call (haplo=3) with
-//       untagged_only flag set (FILTER=Untagged in VCF). This is a default assumption;
-//       sequence-level verification against the assembly should refine the genotype.
+// Add untagged svtigs. A match adds support to the existing call.
+// A new event is written as 1|1 with FILTER=Untagged.
 void Project::merge_untagged(std::vector<ProjectedSV>& merged, std::vector<ProjectedSV>& untagged,
 	int pos_tol, double size_tol, int& n_matched, int& n_novel)
 {
@@ -974,8 +938,7 @@ void Project::write_bed(const std::vector<ProjectedSV>& svs, parameters& params)
 		else if (sv.haplo == 1) haplo_str = "H1";
 		else                    haplo_str = "H2";
 
-		// For BED, write only the inserted sequence for INS/DUP (without anchor) to save space,
-		// "." for DEL/INV (no payload sequence; INV is symbolic)
+		// BED: inserted sequence without the anchor for INS/DUP, "." otherwise.
 		std::string alt_for_bed;
 		if (sv.svtype == 'I' || sv.svtype == 'U')
 			alt_for_bed = (sv.alt_seq.size() > 1) ? sv.alt_seq.substr(1) : ".";
@@ -996,8 +959,7 @@ void Project::write_bed(const std::vector<ProjectedSV>& svs, parameters& params)
 }
 
 
-// Write a list of svtigs that did not align to the reference. These may represent
-// novel insertions absent from the reference. Sequence is included for downstream use.
+// Write the svtigs that have no alignment to the reference.
 void Project::write_unmapped(const std::vector<std::string>& unmapped,
                              const std::map<std::string, std::string>& svtig_seqs,
                              parameters& params, const std::string& suffix)

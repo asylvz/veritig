@@ -15,7 +15,7 @@ struct ProjectedSV
 	int svlen;             // positive for INS, positive for DEL (sign handled at VCF write)
 	std::string ref_base;  // anchor base on reference
 	std::string alt_seq;   // full ALT sequence for INS (ref_base + inserted), or ref_base for DEL
-	std::string svtig_name;   // comma-separated list when multiple svtigs support this SV
+	std::string svtig_name;   // svtig names joined with '|'
 	int support_count = 1;    // number of svtigs supporting this SV
 	int mapq;
 	int haplo;             // 0 = unphased, 1 = H1, 2 = H2, 3 = both (homozygous)

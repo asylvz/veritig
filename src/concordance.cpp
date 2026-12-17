@@ -478,27 +478,10 @@ void Concordance::run(parameters& params)
 		}
 	}
 
-	// Haplotype assignment, one haplotype per svtig.
-	//
-	// The svtig1/svtig2 labels and the assemblies' H1/H2 labels can come from independent
-	// phasing. They then correspond at best in blocks, and a svtig tagged H1 may belong to the
-	// assembly's H2. Each svtig is therefore compared with both haplotypes and assigned to one.
-	//
-	// A svtig on its own (its locus has no svtig in the other set) is assigned to the haplotype
-	// on which it is concordant or, if it is concordant on both or on neither, the one with the
-	// higher VeriScore (H1 on an exact tie).
-	//
-	// Two svtigs of the same locus, one in each set, are the two copies of that locus, so they
-	// cannot both be the same assembly haplotype: one takes H1 and the other H2. Of the two ways
-	// to do this, the one under which both svtigs are concordant is taken. If that holds for
-	// both ways or for neither, the single best match (the highest VeriScore of the four
-	// comparisons) fixes its svtig, and the partner takes the other haplotype. Svtigs of the
-	// same locus are recognised by name: the names are equal once a leading "H1-" or "H2-" is
-	// removed, which is how SVarp names them.
-	//
-	// The row of the assigned haplotype is marked "selected". A paired svtig with no alignment
-	// to the haplotype it is assigned to has no selected row. A svtig with no alignment at all
-	// has a single "unmapped" row, which is selected.
+	// Assign each svtig to one haplotype. A single svtig takes the haplotype it is
+	// concordant with, else the one with the higher VeriScore (H1 on a tie).
+	// Two svtigs of the same locus (same name without the H1-/H2- prefix) take
+	// different haplotypes. The assigned row is marked "selected".
 	struct SvtigRows { int row[2] = { -1, -1 }; int chosen = -1; };   // row[0]: against H1, row[1]: against H2
 	std::map<std::string, SvtigRows> rows_of[2];                    // [0] svtig1, [1] svtig2; key: svtig name
 	for (size_t i = 0; i < results.size(); i++)
@@ -615,11 +598,8 @@ void Concordance::run(parameters& params)
 		fp_conc << "median_veriscore\t" << median_vs << "\n";
 	}
 
-	// Per-svtig summary, from the assignment above. "both" counts the svtigs concordant with both
-	// haplotypes, "assigned" those concordant with the haplotype assigned to them: the rate to
-	// report when the svtig labels and the assembly labels are not known to correspond. The
-	// VeriScore lines take one value per svtig, from its selected row. These lines follow the
-	// existing ones, which are unchanged.
+	// Per-svtig summary: "both" = concordant with both haplotypes,
+	// "assigned" = concordant with the assigned haplotype.
 	{
 		int totals[2] = { h1_count, h2_count };
 		int n_sets = params.phase ? 2 : 1;

@@ -29,9 +29,7 @@ static int to_int(const std::string& s)
 }
 
 
-// POSIX single-quote a string for safe interpolation into a shell command
-// (handles paths with spaces or metacharacters). For ordinary paths the shell
-// strips the quotes, so the argv passed to minimap2 is byte-identical.
+// Single-quote a string for use in a shell command.
 std::string shell_quote(const std::string& s)
 {
 	std::string out = "'";
@@ -73,7 +71,7 @@ int decompose_cigar(std::string cigar, std::vector<int>& cigarLen, std::vector<c
 
 double compute_veriscore(double map_ratio, double aln_identity, int mapq)
 {
-	// Floor=3 (uninformative prior, P≈0.5), cap=60 (numerical stability)
+	// MAPQ floor 3 (P about 0.5), cap 60
 	int effective_mapq = std::min(std::max(mapq, 3), 60);
 
 	// Phred-scale to probability: P_correct = 1 - 10^(-MAPQ/10)

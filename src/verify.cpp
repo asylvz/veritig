@@ -63,7 +63,7 @@ void Verify::parse_cigar_max_indel(const std::string& cigar, int& max_ins, int& 
 }
 
 
-// --- VCF reader (line-based, VCF v4.2 dialect produced by veritig --project) ---
+// --- VCF reader ---
 
 std::vector<VerifySV> Verify::read_vcf(const std::string& vcf_path)
 {
@@ -119,6 +119,11 @@ std::vector<VerifySV> Verify::read_vcf(const std::string& vcf_path)
 			else if (key == "ALN_MAPQ") sv.aln_mapq = std::atoi(val.c_str());
 		}
 
+		// DEL without SVLEN: use END - POS.
+		if (sv.svlen == 0 && sv.end_pos > sv.pos
+			&& sv.svtype.substr(0, sv.svtype.find(':')) == "DEL")
+			sv.svlen = sv.end_pos - sv.pos;
+
 		// Parse FORMAT/sample (cols[8] and cols[9..]). Find GT index.
 		if (cols.size() >= 10)
 		{
@@ -162,24 +167,18 @@ std::string Verify::build_expected_seq(const VerifySV& sv,
 
 	std::string expected;
 
-	// VCF symbolic alleles are hierarchical: a subtype is a specialisation of its
-	// parent, and a reader that does not know the subtype falls back to the parent
-	// (DUP:TANDEM -> DUP, INS:ME -> INS). Dispatch on the parent so a compound
-	// SVTYPE is not treated as an unknown type.
-	//
-	// The fallback is applied to DEL, INS and DUP only. Those branches either use
-	// the ALT sequence as written or decline the record, so collapsing a subtype
-	// cannot produce a wrong verdict. INV is matched exactly, because it is the
-	// one branch that rebuilds the allele from the reference: a non-standard
-	// subtype such as INV:DUP is an inserted reverse-complemented copy, not an
-	// in-place inversion, and rebuilding it as one would fail a correct call.
+	// A subtype counts as its parent type for DEL, INS and DUP (DUP:TANDEM as DUP).
+	// INV must match exactly.
 	std::string base_type = sv.svtype.substr(0, sv.svtype.find(':'));
 
 	if (base_type == "DEL")
 	{
-		// anchor + skip deleted region + downstream
-		std::string anchor = sv.ref.empty() ? "" : sv.ref.substr(0, 1);
-		int ds_start = start + (int)sv.ref.size();
+		// anchor + downstream after the deleted bases. The deleted length is that of
+		// REF, or SVLEN for a symbolic <DEL> with a one-base REF.
+		bool symbolic = !sv.alt.empty() && sv.alt[0] == '<' && sv.ref.size() <= 1;
+		std::string anchor = symbolic ? chrom_seq.substr(start, 1)
+		                              : (sv.ref.empty() ? "" : sv.ref.substr(0, 1));
+		int ds_start = symbolic ? start + 1 + sv.svlen : start + (int)sv.ref.size();
 		int ds_end = std::min(ctg_len, ds_start + flank);
 		if (ds_end <= ds_start) { reason = "no_downstream_flank"; return ""; }
 		std::string downstream = chrom_seq.substr(ds_start, ds_end - ds_start);
@@ -187,12 +186,7 @@ std::string Verify::build_expected_seq(const VerifySV& sv,
 	}
 	else if (base_type == "INS" || base_type == "DUP")
 	{
-		// Insertions and duplications need the inserted sequence spelled out in
-		// ALT. We deliberately do not infer a duplicated interval from POS/END:
-		// the breakpoints of a tandem duplication are often ambiguous in the
-		// repetitive sequence where such events arise, and a plain <DUP> need not
-		// even be tandem, so a reconstruction from coordinates would be testing an
-		// assumption as much as the call.
+		// INS and DUP need the inserted sequence in ALT. A symbolic ALT is not rebuilt.
 		if (sv.alt.empty() || sv.alt[0] == '<') { reason = "symbolic_ins_dup_unsupported"; return ""; }
 		if (sv.alt.size() <= 1) { reason = "alt_too_short"; return ""; }
 		int ds_start = start + (int)sv.ref.size();
@@ -245,7 +239,7 @@ void Verify::write_expected_fasta(const std::vector<VerifySV>& svs,
 			reason_counts[reason]++;
 			continue;
 		}
-		// Use stable per-record name: prefer VCF ID if non-empty/non-".", else "sv_<index>"
+		// Name: the VCF ID, or sv_<index> when there is none
 		std::string sv_id = (svs[i].id.empty() || svs[i].id == ".") ?
 			("sv_" + std::to_string(i + 1)) : svs[i].id;
 		out << ">" << sv_id << "\n" << seq << "\n";
@@ -616,9 +610,7 @@ void Verify::run(parameters& params)
 	std::vector<std::string> skip_reasons;
 	write_expected_fasta(svs, ref_seqs, params.verify_flank, expected_fa, skip_reasons);
 
-	// Reference is only needed for expected_seq construction. Free it before launching
-	// minimap2 (which itself loads the reference into ~15 GB hash tables). This avoids
-	// holding a redundant copy of the reference sequence in veritig memory.
+	// The reference is no longer needed: free it before minimap2 runs.
 	std::map<std::string, std::string>().swap(ref_seqs);
 	std::cerr << "  Reference released from memory after expected_seq construction\n";
 
@@ -668,8 +660,7 @@ void Verify::run(parameters& params)
 }
 
 
-// Bridge to project.cpp's load_fasta. To avoid duplicating the FASTA parser, we expose
-// project's via this thin helper. Implemented here to keep linkage simple.
+// FASTA reader for verify.
 std::map<std::string, std::string> load_fasta_external(const std::string& path)
 {
 	std::map<std::string, std::string> out;

@@ -13,10 +13,7 @@ SRCS := $(shell find $(SRC_DIRS) -name '*.cpp')
 OBJS := $(SRCS:%=$(BUILD_DIR)/%.o)
 DEPS := $(OBJS:.o=.d)
 
-# -MMD -MP make the compiler emit a .d file listing the headers each object depends on,
-# so editing a header rebuilds every object that includes it. Supported by both GCC and
-# clang. Without this, changing a struct in a header leaves stale objects with the old
-# layout, which links cleanly and misbehaves at run time.
+# -MMD -MP: rebuild an object when a header it includes changes.
 $(BUILD_DIR)/$(TARGET_EXEC): $(OBJS)
 	$(CXX) $(OBJS) -o $@
 

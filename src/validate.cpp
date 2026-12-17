@@ -193,7 +193,7 @@ void Validate::compute_stats(parameters& params)
 
 		bool is_concordant = (r->highest_map_ratio >= params.min_map_ratio && r->aln_identity >= params.min_aln_identity);
 
-		// Homozygous only if concordant on BOTH haplotypes (matches the manuscript definition)
+		// Homozygous: concordant with both haplotypes
 		bool conc_h1 = (r->h1_mr >= params.min_map_ratio && r->h1_id >= params.min_aln_identity);
 		bool conc_h2 = (r->h2_mr >= params.min_map_ratio && r->h2_id >= params.min_aln_identity);
 		r->homo = conc_h1 && conc_h2;

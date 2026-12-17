@@ -43,14 +43,14 @@ typedef struct _parameters
 	double cluster_size_ratio = 0.7;
 	int dedup_pos_tol = 50;
 	double dedup_size_tol = 0.1;
-	bool split_ins = false;           // recover INS from split alignments; off by default (see --split-ins)
-	int min_split_svlen = 2000;       // matches minimap2 -r2k chain gap threshold; smaller gaps may be chain heuristics, not real SVs
+	bool split_ins = false;           // --split-ins: INS from split alignments
+	int min_split_svlen = 2000;       // same as minimap2 -r2k
 	int max_split_distance = 100000;
 	double dup_similarity = 0.85;     // identity threshold to reclassify INS as DUP (tandem duplication)
-	double dup_window_factor = 2.0;   // search inserted seq in ref window of size +/- factor*svlen around breakpoint
+	double dup_window_factor = 2.0;   // DUP search window: +/- factor * svlen
 	int dup_min_svlen = 50;           // skip DUP detection for very small INS (noise risk)
 	int ambig_kmer_size = 15;         // k-mer size for ref-window abundance check
-	int ambig_threshold = 5;          // median k-mer abundance >= threshold => mark as Ambig (FILTER)
+	int ambig_threshold = 5;          // median k-mer count >= this: FILTER=Ambig
 	int ambig_min_window = 5000;      // minimum half-window (bp) for k-mer abundance counting
 	int merge_pos_tol = 50;           // H1/H2 homozygous match: positional tolerance (bp)
 	double merge_size_tol = 0.1;      // H1/H2 homozygous match: relative size tolerance (10%)
@@ -65,8 +65,7 @@ typedef struct _parameters
 	bool preset_set = false;          // true once --preset/-P is given explicitly
 } parameters;
 
-// Preset per mode: --project/--verify default to asm5, all other modes to asm10;
-// --preset overrides both. Resolved here so one mode cannot alter another's preset.
+// asm5 for --project and --verify, asm10 otherwise. --preset overrides both.
 inline std::string effective_preset(const parameters& params)
 {
 	if (!params.preset_set && (params.project || params.verify))
