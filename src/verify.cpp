@@ -119,10 +119,20 @@ std::vector<VerifySV> Verify::read_vcf(const std::string& vcf_path)
 			else if (key == "ALN_MAPQ") sv.aln_mapq = std::atoi(val.c_str());
 		}
 
-		// DEL without SVLEN: use END - POS.
-		if (sv.svlen == 0 && sv.end_pos > sv.pos
-			&& sv.svtype.substr(0, sv.svtype.find(':')) == "DEL")
+		// No SVLEN: use END - POS for DEL and INV, else the allele lengths.
+		std::string type0 = sv.svtype.substr(0, sv.svtype.find(':'));
+		if (sv.svlen == 0 && sv.end_pos > sv.pos && (type0 == "DEL" || sv.svtype == "INV"))
 			sv.svlen = sv.end_pos - sv.pos;
+		bool seq_alleles = !sv.ref.empty() && !sv.alt.empty()
+			&& sv.ref.find_first_not_of("ACGTNacgtn") == std::string::npos
+			&& sv.alt.find_first_not_of("ACGTNacgtn") == std::string::npos;
+		if (sv.svlen == 0 && seq_alleles)
+		{
+			int r = (int)sv.ref.size(), a = (int)sv.alt.size();
+			if (type0 == "DEL" && r > a) sv.svlen = r - a;
+			else if ((type0 == "INS" || type0 == "DUP") && a > r) sv.svlen = a - r;
+			else if (sv.svtype == "INV" && r > 1) sv.svlen = r - 1;
+		}
 
 		// Parse FORMAT/sample (cols[8] and cols[9..]). Find GT index.
 		if (cols.size() >= 10)
@@ -153,16 +163,22 @@ std::string Verify::build_expected_seq(const VerifySV& sv,
 {
 	reason = "ok";
 	auto it = ref_seqs.find(sv.chrom);
-	if (it == ref_seqs.end()) { reason = "ref_chrom_missing"; return ""; }
+	if (it == ref_seqs.end()) { reason = "contig_not_in_ref"; return ""; }
 	const std::string& chrom_seq = it->second;
 	int ctg_len = (int)chrom_seq.size();
 	int start = sv.pos - 1;  // 0-based
-	if (sv.svlen <= 0) { reason = "svlen_zero"; return ""; }
-	if (start >= ctg_len) { reason = "pos_past_contig"; return ""; }
+	std::string type0 = sv.svtype.substr(0, sv.svtype.find(':'));
+	if (type0 != "DEL" && type0 != "INS" && type0 != "DUP" && sv.svtype != "INV")
+	{ reason = "unsupported_type"; return ""; }
+	// INS and DUP need the inserted sequence in ALT
+	if ((type0 == "INS" || type0 == "DUP") && (sv.alt.size() <= 1 || sv.alt[0] == '<'))
+	{ reason = "symbolic_alt"; return ""; }
+	if (sv.svlen <= 0) { reason = "no_length"; return ""; }
+	if (start < 0 || start >= ctg_len) { reason = "pos_outside_contig"; return ""; }
 
 	int up_start = std::max(0, start - flank);
 	int up_end = start;
-	if (up_end <= up_start) { reason = "no_upstream_flank"; return ""; }
+	if (up_end <= up_start) { reason = "no_flank"; return ""; }
 	std::string upstream = chrom_seq.substr(up_start, up_end - up_start);
 
 	std::string expected;
@@ -180,18 +196,18 @@ std::string Verify::build_expected_seq(const VerifySV& sv,
 		                              : (sv.ref.empty() ? "" : sv.ref.substr(0, 1));
 		int ds_start = symbolic ? start + 1 + sv.svlen : start + (int)sv.ref.size();
 		int ds_end = std::min(ctg_len, ds_start + flank);
-		if (ds_end <= ds_start) { reason = "no_downstream_flank"; return ""; }
+		if (ds_end <= ds_start) { reason = "no_flank"; return ""; }
 		std::string downstream = chrom_seq.substr(ds_start, ds_end - ds_start);
 		expected = upstream + anchor + downstream;
 	}
 	else if (base_type == "INS" || base_type == "DUP")
 	{
 		// INS and DUP need the inserted sequence in ALT. A symbolic ALT is not rebuilt.
-		if (sv.alt.empty() || sv.alt[0] == '<') { reason = "symbolic_ins_dup_unsupported"; return ""; }
-		if (sv.alt.size() <= 1) { reason = "alt_too_short"; return ""; }
+		if (sv.alt.empty() || sv.alt[0] == '<') { reason = "symbolic_alt"; return ""; }
+		if (sv.alt.size() <= 1) { reason = "symbolic_alt"; return ""; }
 		int ds_start = start + (int)sv.ref.size();
 		int ds_end = std::min(ctg_len, ds_start + flank);
-		if (ds_end <= ds_start) { reason = "no_downstream_flank"; return ""; }
+		if (ds_end <= ds_start) { reason = "no_flank"; return ""; }
 		std::string downstream = chrom_seq.substr(ds_start, ds_end - ds_start);
 		// Uppercase ALT
 		std::string alt_up = sv.alt;
@@ -202,7 +218,7 @@ std::string Verify::build_expected_seq(const VerifySV& sv,
 	{
 		int inv_start = start;
 		int inv_end = std::min(ctg_len, start + sv.svlen);
-		if (inv_end <= inv_start) { reason = "no_inv_segment"; return ""; }
+		if (inv_end <= inv_start) { reason = "no_flank"; return ""; }
 		std::string inv_seq = chrom_seq.substr(inv_start, inv_end - inv_start);
 		int ds_start = inv_end;
 		int ds_end = std::min(ctg_len, ds_start + flank);
@@ -211,11 +227,11 @@ std::string Verify::build_expected_seq(const VerifySV& sv,
 	}
 	else
 	{
-		reason = "unsupported_svtype";
+		reason = "unsupported_type";
 		return "";
 	}
 
-	if ((int)expected.size() < 100) { reason = "expected_too_short"; return ""; }
+	if ((int)expected.size() < 100) { reason = "too_short"; return ""; }
 	return expected;
 }
 
@@ -413,6 +429,7 @@ void Verify::write_vcf(const std::string& in_vcf_path, const std::string& out_vc
 	const std::vector<VerifySV>& svs,
 	const std::map<std::string, VerifyResult>& h1_res,
 	const std::map<std::string, VerifyResult>& h2_res,
+	const std::vector<std::string>& skip_reasons,
 	parameters& params,
 	int& n_total, int& n_verified,
 	std::map<std::string, std::map<std::string,int>>& by_type)
@@ -433,10 +450,10 @@ void Verify::write_vcf(const std::string& in_vcf_path, const std::string& out_vc
 	// We re-use the original VCF header, append our INFO lines just before #CHROM.
 	auto inject_headers = [&out]() {
 		out << "##INFO=<ID=VERIFIED,Number=1,Type=String,Description=\"Sequence-level verification result vs assembly: yes/no\">\n";
-		out << "##INFO=<ID=VAL_HAP,Number=1,Type=String,Description=\"Haplotype where verified (H1/H2/Both/None)\">\n";
-		out << "##INFO=<ID=VAL_MAP_RATIO,Number=1,Type=Float,Description=\"Best aligned fraction of expected_seq\">\n";
-		out << "##INFO=<ID=VAL_IDENTITY,Number=1,Type=Float,Description=\"Best identity of expected_seq alignment\">\n";
-		out << "##INFO=<ID=VAL_REASON,Number=1,Type=String,Description=\"Reason for verification result\">\n";
+		out << "##INFO=<ID=VERIFY_HAP,Number=1,Type=String,Description=\"Haplotype(s) on which the call was verified (H1/H2/Both/None)\">\n";
+		out << "##INFO=<ID=VERIFY_MAP_RATIO,Number=1,Type=Float,Description=\"Fraction of the expected sequence that aligned (best haplotype)\">\n";
+		out << "##INFO=<ID=VERIFY_IDENTITY,Number=1,Type=Float,Description=\"Identity of that alignment\">\n";
+		out << "##INFO=<ID=VERIFY_REASON,Number=1,Type=String,Description=\"Reason for the result\">\n";
 	};
 
 	size_t sv_idx = 0;
@@ -490,7 +507,9 @@ void Verify::write_vcf(const std::string& in_vcf_path, const std::string& out_vc
 		else
 		{
 			val_hap = "None";
-			if (!best) reason = "no_alignment";
+			// a record that could not be rebuilt keeps the reason why
+			if (sv_idx < skip_reasons.size() && !skip_reasons[sv_idx].empty()) reason = skip_reasons[sv_idx];
+			else if (!best) reason = "no_alignment";
 			else if (best->map_ratio < params.min_map_ratio) reason = "low_map_ratio";
 			else if (best->identity < params.min_aln_identity) reason = "low_identity";
 			else reason = "gap_inconsistent";
@@ -508,10 +527,10 @@ void Verify::write_vcf(const std::string& in_vcf_path, const std::string& out_vc
 		// Append new INFO fields
 		std::ostringstream ann;
 		ann << ";VERIFIED=" << (verified ? "yes" : "no")
-		    << ";VAL_HAP=" << val_hap
-		    << ";VAL_MAP_RATIO=" << best_R
-		    << ";VAL_IDENTITY=" << best_I
-		    << ";VAL_REASON=" << reason;
+		    << ";VERIFY_HAP=" << val_hap
+		    << ";VERIFY_MAP_RATIO=" << best_R
+		    << ";VERIFY_IDENTITY=" << best_I
+		    << ";VERIFY_REASON=" << reason;
 		cols[7] += ann.str();
 
 		// Update GT in sample column if present (pos 0 of FORMAT)
@@ -614,23 +633,32 @@ void Verify::run(parameters& params)
 	std::map<std::string, std::string>().swap(ref_seqs);
 	std::cerr << "  Reference released from memory after expected_seq construction\n";
 
-	if (!params.skip_mapping)
+	// With no testable record there is nothing to align.
+	bool any_testable = false;
+	for (const auto& r : skip_reasons)
+		if (r.empty()) { any_testable = true; break; }
+	if (!any_testable)
+		std::cerr << "  No record can be tested, alignment skipped\n";
+
+	if (any_testable && !params.skip_mapping)
 	{
 		run_minimap(params, expected_fa, params.haplo1_assembly_path, h1_paf);
 		if (!params.haplo2_assembly_path.empty())
 			run_minimap(params, expected_fa, params.haplo2_assembly_path, h2_paf);
 	}
 
-	std::cerr << "  Parsing H1 PAF...\n";
-	auto h1_results = parse_paf(h1_paf);
-	std::cerr << "  H1: " << h1_results.size() << "/" << svs.size() << " SVs have any alignment\n";
-
-	std::map<std::string, VerifyResult> h2_results;
-	if (!params.haplo2_assembly_path.empty())
+	std::map<std::string, VerifyResult> h1_results, h2_results;
+	if (any_testable)
 	{
-		std::cerr << "  Parsing H2 PAF...\n";
-		h2_results = parse_paf(h2_paf);
-		std::cerr << "  H2: " << h2_results.size() << "/" << svs.size() << " SVs have any alignment\n";
+		std::cerr << "  Parsing H1 PAF...\n";
+		h1_results = parse_paf(h1_paf);
+		std::cerr << "  H1: " << h1_results.size() << "/" << svs.size() << " SVs have any alignment\n";
+		if (!params.haplo2_assembly_path.empty())
+		{
+			std::cerr << "  Parsing H2 PAF...\n";
+			h2_results = parse_paf(h2_paf);
+			std::cerr << "  H2: " << h2_results.size() << "/" << svs.size() << " SVs have any alignment\n";
+		}
 	}
 
 	std::string out_vcf = params.log_path + params.sample_name + ".verified.vcf";
@@ -638,7 +666,7 @@ void Verify::run(parameters& params)
 	std::cerr << "  Writing verified VCF " << out_vcf << "...\n";
 	int n_total = 0, n_verified = 0;
 	std::map<std::string, std::map<std::string,int>> by_type;
-	write_vcf(params.verify_vcf_path, out_vcf, svs, h1_results, h2_results, params,
+	write_vcf(params.verify_vcf_path, out_vcf, svs, h1_results, h2_results, skip_reasons, params,
 	          n_total, n_verified, by_type);
 	write_summary(summary_path, n_total, n_verified, by_type);
 

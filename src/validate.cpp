@@ -80,8 +80,9 @@ void Validate::compute_stats(parameters& params)
 			auto it = reads.find(rec.read_name);
 			if (it != reads.end())
 			{
-				// Same SV, multiple H1 mappings: keep best
-				if (rec.map_ratio > it->second->highest_map_ratio)
+				// Same SV, multiple H1 mappings: keep best (higher identity on a tie)
+				if (rec.map_ratio > it->second->highest_map_ratio
+					|| (rec.map_ratio == it->second->highest_map_ratio && rec.aln_identity > it->second->aln_identity))
 				{
 					it->second->svtig_size = rec.svtig_size;
 					it->second->edit_dist = rec.edit_dist;
@@ -142,14 +143,16 @@ void Validate::compute_stats(parameters& params)
 			if (it != reads.end())
 			{
 				// Track the best H2 alignment (for the concordant-on-both homozygosity check)
-				if (rec.map_ratio > it->second->h2_mr)
+				if (rec.map_ratio > it->second->h2_mr
+					|| (rec.map_ratio == it->second->h2_mr && rec.aln_identity > it->second->h2_id))
 				{
 					it->second->h2_mr = rec.map_ratio;
 					it->second->h2_id = rec.aln_identity;
 				}
 
-				// If H2 mapping is better, update metrics and mark H2
-				if (rec.map_ratio > it->second->highest_map_ratio)
+				// If H2 mapping is better, update metrics and mark H2 (higher identity on a tie)
+				if (rec.map_ratio > it->second->highest_map_ratio
+					|| (rec.map_ratio == it->second->highest_map_ratio && rec.aln_identity > it->second->aln_identity))
 				{
 					it->second->haplo = 2;
 					it->second->svtig_size = rec.svtig_size;

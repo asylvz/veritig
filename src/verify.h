@@ -89,6 +89,7 @@ private:
 	               const std::vector<VerifySV>& svs,
 	               const std::map<std::string, VerifyResult>& h1_res,
 	               const std::map<std::string, VerifyResult>& h2_res,
+		const std::vector<std::string>& skip_reasons,
 	               parameters& params,
 	               int& n_total, int& n_verified,
 	               std::map<std::string, std::map<std::string,int>>& by_type);

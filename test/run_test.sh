@@ -289,10 +289,10 @@ echo "--- assertions on $VER_VCF ---"
 assert_count "VERIFIED=yes" "$VER_VCF" 4
 assert_count "VERIFIED=no" "$VER_VCF" 0
 # Haplotype labels match the carrier-haplotype layout.
-assert_count "SVTYPE=INS.*VAL_HAP=H1" "$VER_VCF" 1
-assert_count "SVTYPE=INV.*VAL_HAP=H1" "$VER_VCF" 1
-assert_count "SVTYPE=DEL.*VAL_HAP=H2" "$VER_VCF" 1
-assert_count "SVTYPE=DUP.*VAL_HAP=H2" "$VER_VCF" 1
+assert_count "SVTYPE=INS.*VERIFY_HAP=H1" "$VER_VCF" 1
+assert_count "SVTYPE=INV.*VERIFY_HAP=H1" "$VER_VCF" 1
+assert_count "SVTYPE=DEL.*VERIFY_HAP=H2" "$VER_VCF" 1
+assert_count "SVTYPE=DUP.*VERIFY_HAP=H2" "$VER_VCF" 1
 
 echo ""
 echo "=== DONE ==="

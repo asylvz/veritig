@@ -399,6 +399,18 @@ void print_help()
 	std::cerr << "\t--min-mapq (-Q)     : Minimum svtig alignment MAPQ [20]" << std::endl;
 	std::cerr << "\t--split-ins (-S)    : Also call INS from split alignments [off]" << std::endl;
 	std::cerr << "\t--dup-similarity (-C) : Identity threshold to reclassify INS as DUP [0.85]" << std::endl;
+	std::cerr << "\t--dup-window-factor (-E) : DUP search window on each side, times the insertion length [2.0]" << std::endl;
+	std::cerr << "\t--cluster-window (-W) : Join events of one svtig within this distance, bp [200]" << std::endl;
+	std::cerr << "\t--cluster-size-ratio (-Z) : Min size ratio of the events to join [0.7]" << std::endl;
+	std::cerr << "\t--dedup-pos-tol (-X) : Position tolerance for one event seen in several svtigs, bp [50]" << std::endl;
+	std::cerr << "\t--dedup-size-tol (-Y) : Size tolerance for one event seen in several svtigs [0.1]" << std::endl;
+	std::cerr << "\t--merge-pos-tol (-N) : Position tolerance to merge H1 and H2 events, bp [50]" << std::endl;
+	std::cerr << "\t--merge-size-tol (-O) : Size tolerance to merge H1 and H2 events [0.1]" << std::endl;
+	std::cerr << "\t--ambig-kmer-size (-F) : k-mer size of the Ambig filter [15]" << std::endl;
+	std::cerr << "\t--ambig-threshold (-G) : Median k-mer count that sets FILTER=Ambig [5]" << std::endl;
+	std::cerr << "\t--ambig-min-window (-K) : Min half-window of the Ambig filter, bp [5000]" << std::endl;
+	std::cerr << "\t--min-split-svlen (-A) : With --split-ins, min INS length, bp [2000]" << std::endl;
+	std::cerr << "\t--max-split-distance (-B) : With --split-ins, max reference distance, bp [100000]" << std::endl;
 	std::cerr << std::endl;
 	std::cerr << "svtig VCF verification (--verify)" << std::endl;
 	std::cerr << "\t--vcf (-a)          : Input VCF for verification" << std::endl;
