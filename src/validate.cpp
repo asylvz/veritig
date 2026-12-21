@@ -285,7 +285,7 @@ void Validate::write_report(parameters& params)
 		else if (res.haplotype == "H2") { haplo2++; if (res.concordant) concordant_h2++; }
 	}
 
-	unmapped = sv_count - (int)results.size();
+	unmapped = sv_count - (haplo1 + haplo2 + homo);
 
 	// --- Concordance summary (always) ---
 	std::string concordance_path = params.log_path + params.sample_name + ".sv.concordance.tsv";
@@ -323,7 +323,7 @@ void Validate::write_report(parameters& params)
 	}
 
 	// --- Terminal output ---
-	std::cerr << "  Mapped: " << results.size() << "/" << sv_count;
+	std::cerr << "  Mapped: " << sv_count - unmapped << "/" << sv_count;
 	if (unmapped > 0) std::cerr << " (" << unmapped << " unmapped)";
 	std::cerr << "\n";
 	std::cerr << "  Haplotype assignment: H1=" << haplo1 << ", H2=" << haplo2 << ", Homo=" << homo << "\n";

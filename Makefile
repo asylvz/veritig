@@ -1,5 +1,5 @@
 VERITIG_VERSION := "1.2.0"
-VERITIG_UPDATE := "December 18, 2026"
+VERITIG_UPDATE := "December 22, 2026"
 VERITIG_DEBUG := 0
 BUILD_DATE := "$(shell date)"
 

@@ -221,8 +221,13 @@ std::vector<ProjectedSV> Project::parse_paf(const std::string& paf_path, int hap
 	std::vector<ProjectedSV> split_svs = extract_split_ins(svtig_alns, svtig_seqs, haplo, params);
 	if (!split_svs.empty())
 	{
-		std::cerr << "  Split/soft-clip analysis: " << split_svs.size()
-			<< " additional INS candidates (>=" << params.min_split_svlen << "bp)\n";
+		int n_inv = 0;
+		for (const auto& sv : split_svs)
+			if (sv.svtype == 'V') n_inv++;
+		std::cerr << "  Split alignments: " << n_inv << " INV";
+		if (params.split_ins)
+			std::cerr << ", " << (int)split_svs.size() - n_inv << " INS";
+		std::cerr << "\n";
 		svs.insert(svs.end(), split_svs.begin(), split_svs.end());
 	}
 

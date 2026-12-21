@@ -217,6 +217,12 @@ int parse_command_line(int argc, char** argv, parameters& params)
 			return RETURN_ERROR;
 		}
 
+		if((params.haplo2_assembly_path).empty())
+		{
+			std::cerr<<"[veritig] Please enter assembly file path for haplotype 2 using \"--h2\".\n";
+			return RETURN_ERROR;
+		}
+
 		if((params.svtig1_path).empty())
 		{
 			std::cerr<<"[veritig] Please enter svtig path for the first haplotype using \"--svtig1\".\n";
@@ -225,11 +231,6 @@ int parse_command_line(int argc, char** argv, parameters& params)
 
 		if (params.phase)
 		{
-			if((params.haplo2_assembly_path).empty())
-			{
-				std::cerr<<"[veritig] Please enter assembly file path for haplotype 2 using \"--h2\".\n";
-				return RETURN_ERROR;
-			}
 			if((params.svtig2_path).empty())
 			{
 				std::cerr<<"[veritig] Please enter svtig path for the second haplotype using \"--svtig2\".\n";
@@ -367,9 +368,9 @@ void print_help()
 	std::cerr << std::endl;
 	std::cerr << "Concordance analysis (--concordance)" << std::endl;
 	std::cerr << "\t--h1                : Haplotype 1 assembly file" << std::endl;
-	std::cerr << "\t--svtig1            : svtig FASTA file for haplotype 1" << std::endl;
-	std::cerr << "\t--phase             : Enable phased mode (requires --h2, --svtig2)" << std::endl;
 	std::cerr << "\t--h2                : Haplotype 2 assembly file" << std::endl;
+	std::cerr << "\t--svtig1            : svtig FASTA file (for haplotype 1 if phased)" << std::endl;
+	std::cerr << "\t--phase             : Enable phased mode (requires --svtig2)" << std::endl;
 	std::cerr << "\t--svtig2            : svtig FASTA file for haplotype 2" << std::endl;
 	std::cerr << std::endl;
 	std::cerr << "SV validation (--validate)" << std::endl;
