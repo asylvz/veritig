@@ -25,7 +25,7 @@ make
 | Mode | Description |
 |------|-------------|
 | `--concordance` | Concordance analysis against haplotype assemblies |
-| `--validate` | De novo haplotype assignment from a single unphased FASTA |
+| `--validate` | One-row-per-svtig summary of the single best alignment across haplotypes |
 | `--filter` | Quality-based filtering, outputs concordant svtigs as FASTA |
 | `--compare` | Side-by-side comparison of two svtig sets |
 | `--project` | Assembly-based SV caller (svtigs or FASTA → single-sample VCF) |
