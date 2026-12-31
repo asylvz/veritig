@@ -18,7 +18,7 @@ cd veritig
 make
 ```
 
-**Requirements:** C++17 compiler (g++), [minimap2](https://github.com/lh3/minimap2) in PATH (not needed for `--stats`)
+**Requirements:** C++17 compiler (g++), [minimap2](https://github.com/lh3/minimap2) (2.24 or later) in PATH (not needed for `--stats`)
 
 ## Modes
 
