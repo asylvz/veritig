@@ -317,6 +317,25 @@ int parse_command_line(int argc, char** argv, parameters& params)
 		// --svtig2 is optional: omit for unphased single-FASTA SVarp output (no --phase)
 	}
 
+	if (params.verify)
+	{
+		if ((params.verify_vcf_path).empty())
+		{
+			std::cerr<<"[veritig] Please enter input VCF file using \"--vcf\".\n";
+			return RETURN_ERROR;
+		}
+		if ((params.reference_path).empty())
+		{
+			std::cerr<<"[veritig] Please enter linear reference FASTA file using \"--ref\".\n";
+			return RETURN_ERROR;
+		}
+		if ((params.haplo1_assembly_path).empty())
+		{
+			std::cerr<<"[veritig] Please enter assembly file using \"--h1\" (and \"--h2\" for diploid).\n";
+			return RETURN_ERROR;
+		}
+	}
+
 	if((params.output_path).empty())
 	{
 		std::string cwd = std::filesystem::current_path().string();

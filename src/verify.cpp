@@ -602,17 +602,6 @@ void Verify::write_summary(const std::string& path, int n_total, int n_verified,
 
 void Verify::run(parameters& params)
 {
-	if (params.verify_vcf_path.empty())
-	{
-		std::cerr << "[veritig] --verify requires --vcf <input.vcf>\n";
-		return;
-	}
-	if (params.haplo1_assembly_path.empty() || params.reference_path.empty())
-	{
-		std::cerr << "[veritig] --verify requires --ref and --h1 (and --h2 for diploid)\n";
-		return;
-	}
-
 	std::cerr << "  Reading input VCF " << params.verify_vcf_path << "...\n";
 	std::vector<VerifySV> svs = read_vcf(params.verify_vcf_path);
 	std::cerr << "  Loaded " << svs.size() << " SV records\n";

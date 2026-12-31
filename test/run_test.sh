@@ -275,6 +275,16 @@ assert_count "SVTYPE=INV.*SVTIG=inv_copy;" "$RULES_VCF" 1
 assert_count "SVTYPE=INV" "$RULES_VCF" 3
 
 echo ""
+echo "=== Test 7c: verify mode, missing arguments give an error exit code ==="
+for args in "--ref r.fa --h1 h1.fa" "--vcf c.vcf --h1 h1.fa" "--vcf c.vcf --ref r.fa"; do
+    if $VERITIG --verify $args --out "$OUT_DIR/" --sample test; then
+        echo "  FAIL: --verify $args ended with exit code 0"
+        exit 1
+    fi
+    echo "  pass: error exit code for --verify $args"
+done
+
+echo ""
 if ! command -v minimap2 >/dev/null 2>&1; then
     echo "=== Tests 8-9 skipped: minimap2 not in PATH ==="
     echo ""
