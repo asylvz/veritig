@@ -24,6 +24,36 @@ void Project::run_mapping(parameters& params, const std::string& svtig_fasta, co
 }
 
 
+// Breaks ties in the sorts below. std::sort leaves the order of equal elements open, so without
+// this the output depends on the standard library and on unrelated svtigs in the input.
+static bool sv_tie_less(const ProjectedSV& a, const ProjectedSV& b)
+{
+	if (a.svtig_name != b.svtig_name) return a.svtig_name < b.svtig_name;
+	if (a.svtype != b.svtype) return a.svtype < b.svtype;
+	if (a.svlen != b.svlen) return a.svlen < b.svlen;
+	if (a.alt_seq != b.alt_seq) return a.alt_seq < b.alt_seq;
+	if (a.ref_base != b.ref_base) return a.ref_base < b.ref_base;
+	if (a.haplo != b.haplo) return a.haplo < b.haplo;
+	return a.mapq < b.mapq;
+}
+
+
+// Minimum identity between the inverted interval and the svtig, as in the DUP check.
+static const double INV_MIN_IDENTITY = 0.85;
+
+// True if some part of target matches the whole query with at least min_identity.
+static bool contains_sequence(const std::string& target, const std::string& query, double min_identity)
+{
+	if (query.empty() || target.size() < min_identity * query.size()) return false;
+	int max_dist = (int)((1.0 - min_identity) * query.size());
+	EdlibAlignResult result = edlibAlign(query.data(), (int)query.size(), target.data(), (int)target.size(),
+		edlibNewAlignConfig(max_dist, EDLIB_MODE_HW, EDLIB_TASK_DISTANCE, NULL, 0));
+	bool found = (result.status == EDLIB_STATUS_OK && result.editDistance >= 0);
+	edlibFreeAlignResult(result);
+	return found;
+}
+
+
 std::map<std::string, std::string> Project::load_fasta(const std::string& fasta_path)
 {
 	std::map<std::string, std::string> out;
@@ -248,7 +278,8 @@ std::vector<ProjectedSV> Project::parse_paf(const std::string& paf_path, int hap
 		if (a.chrom != b.chrom) return a.chrom < b.chrom;
 		if (a.svtype != b.svtype) return a.svtype < b.svtype;
 		if (a.pos != b.pos) return a.pos < b.pos;
-		return a.svlen < b.svlen;
+		if (a.svlen != b.svlen) return a.svlen < b.svlen;
+		return sv_tie_less(a, b);
 	});
 
 	std::vector<ProjectedSV> dedup;
@@ -321,7 +352,13 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 
 		// Sort by query start
 		std::sort(alns.begin(), alns.end(), [](const AlignmentRecord& a, const AlignmentRecord& b) {
-			return a.q_start < b.q_start;
+			if (a.q_start != b.q_start) return a.q_start < b.q_start;
+			if (a.q_end != b.q_end) return a.q_end < b.q_end;
+			if (a.t_chrom != b.t_chrom) return a.t_chrom < b.t_chrom;
+			if (a.t_start != b.t_start) return a.t_start < b.t_start;
+			if (a.t_end != b.t_end) return a.t_end < b.t_end;
+			if (a.strand != b.strand) return a.strand < b.strand;
+			return a.mapq < b.mapq;
 		});
 
 		int q_len = alns[0].q_len;
@@ -383,6 +420,16 @@ std::vector<ProjectedSV> Project::extract_split_ins(
 			int inv_svlen = inv_end - inv_start;
 			// INV uses --min-svlen, not --min-split-svlen.
 			if (inv_svlen < params.min_svlen) continue;
+
+			// The svtig must hold the interval in the opposite orientation. The position of B is
+			// not tested: B can be aligned to another copy of the sequence.
+			auto ref_it = ref_seqs.find(A.t_chrom);
+			if (!have_seq || ref_it == ref_seqs.end() || inv_end > (int)ref_it->second.size()) continue;
+			std::string inverted = ref_it->second.substr(inv_start, inv_svlen);
+			if (A.strand == '+') inverted = Verify::reverse_complement(inverted);
+			int q_lo = std::min(A.q_end, B.q_start);
+			int q_hi = std::max(C.q_start, B.q_end);
+			if (!contains_sequence(seq_it->second.substr(q_lo, q_hi - q_lo), inverted, INV_MIN_IDENTITY)) continue;
 
 			ProjectedSV sv;
 			sv.chrom = A.t_chrom;
@@ -463,7 +510,8 @@ std::vector<ProjectedSV> Project::cluster_within_svtig(std::vector<ProjectedSV>&
 	{
 		auto& group = kv.second;
 		std::sort(group.begin(), group.end(), [](const ProjectedSV& a, const ProjectedSV& b) {
-			return a.pos < b.pos;
+			if (a.pos != b.pos) return a.pos < b.pos;
+			return sv_tie_less(a, b);
 		});
 
 		ProjectedSV current = group[0];
@@ -668,7 +716,11 @@ std::vector<ProjectedSV> Project::merge_haplotypes(std::vector<ProjectedSV>& h1_
 	for (auto& kv : h1_groups)
 	{
 		std::sort(kv.second.begin(), kv.second.end(),
-			[&h1_svs](size_t a, size_t b) { return h1_svs[a].pos < h1_svs[b].pos; });
+			[&h1_svs](size_t a, size_t b) {
+				if (h1_svs[a].pos != h1_svs[b].pos) return h1_svs[a].pos < h1_svs[b].pos;
+				if (sv_tie_less(h1_svs[a], h1_svs[b])) return true;
+				if (sv_tie_less(h1_svs[b], h1_svs[a])) return false;
+				return a < b; });
 	}
 
 	std::set<size_t> h1_matched;
@@ -738,7 +790,8 @@ std::vector<ProjectedSV> Project::merge_haplotypes(std::vector<ProjectedSV>& h1_
 	// Sort final list by chrom, pos
 	std::sort(merged.begin(), merged.end(), [](const ProjectedSV& a, const ProjectedSV& b) {
 		if (a.chrom != b.chrom) return a.chrom < b.chrom;
-		return a.pos < b.pos;
+		if (a.pos != b.pos) return a.pos < b.pos;
+		return sv_tie_less(a, b);
 	});
 
 	return merged;
@@ -760,7 +813,11 @@ void Project::merge_untagged(std::vector<ProjectedSV>& merged, std::vector<Proje
 	for (auto& kv : idx)
 	{
 		std::sort(kv.second.begin(), kv.second.end(),
-			[&merged](size_t a, size_t b) { return merged[a].pos < merged[b].pos; });
+			[&merged](size_t a, size_t b) {
+				if (merged[a].pos != merged[b].pos) return merged[a].pos < merged[b].pos;
+				if (sv_tie_less(merged[a], merged[b])) return true;
+				if (sv_tie_less(merged[b], merged[a])) return false;
+				return a < b; });
 	}
 
 	n_matched = 0;
@@ -818,7 +875,8 @@ void Project::merge_untagged(std::vector<ProjectedSV>& merged, std::vector<Proje
 	// Re-sort to keep merged in genome order
 	std::sort(merged.begin(), merged.end(), [](const ProjectedSV& a, const ProjectedSV& b) {
 		if (a.chrom != b.chrom) return a.chrom < b.chrom;
-		return a.pos < b.pos;
+		if (a.pos != b.pos) return a.pos < b.pos;
+		return sv_tie_less(a, b);
 	});
 }
 

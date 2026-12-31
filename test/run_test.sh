@@ -237,6 +237,44 @@ echo "=== Compare output ==="
 cat "$OUT_DIR/veritig_results/test.compare.tsv"
 
 echo ""
+echo "=== Test 7b: project mode, order of svtigs and INV rule (ready-made alignments) ==="
+for run in all less; do
+    rm -rf "$OUT_DIR/$run"
+    mkdir -p "$OUT_DIR/$run/veritig_results/paf"
+done
+cp "$TEST_DIR/rules_test.paf" "$OUT_DIR/all/veritig_results/paf/test.project.paf"
+grep -v "^other_del" "$TEST_DIR/rules_test.paf" > "$OUT_DIR/less/veritig_results/paf/test.project.paf"
+for run in all less; do
+    $VERITIG --project \
+        --ref "$TEST_DIR/ref_test.fa" \
+        --svtig1 "$TEST_DIR/rules_test.fa" \
+        --skip-mapping \
+        --out "$OUT_DIR/$run/" \
+        --sample test
+done
+RULES_VCF="$OUT_DIR/all/veritig_results/test.projected.vcf"
+# Svtigs that give the same call are listed by name, and the call has the sequence of the first.
+NAMES=$(printf '\\|t%02d' $(seq 1 40))
+assert_count "SVTYPE=INS.*SVTIG=${NAMES#??};SVTIG_COUNT=40;" "$RULES_VCF" 1
+T01_INS=$(awk -F'\t' '$1=="t01"{sub(/.*\+/,"",$14); sub(/:.*/,"",$14); print toupper($14)}' "$TEST_DIR/rules_test.paf")
+assert_count "[[:space:]]N${T01_INS}[[:space:]]" "$RULES_VCF" 1
+# Leaving out an unrelated svtig changes no other call (ID is a running number).
+for run in all less; do
+    grep -v "^#" "$OUT_DIR/$run/veritig_results/test.projected.vcf" | grep -v "SVTIG=other_del" | cut -f1,2,4- > "$OUT_DIR/$run.txt"
+done
+assert_count "SVTIG=other_del" "$RULES_VCF" 1
+if ! cmp -s "$OUT_DIR/all.txt" "$OUT_DIR/less.txt"; then
+    echo "  FAIL: calls changed when an unrelated svtig was left out"
+    exit 1
+fi
+echo "  pass: same calls without the unrelated svtig"
+# An INV is called only if the svtig holds the interval in the opposite orientation.
+assert_count "SVTYPE=INV.*SVTIG=inv_plain;" "$RULES_VCF" 1
+assert_count "SVTYPE=INV.*SVTIG=inv_long;" "$RULES_VCF" 1
+assert_count "SVTYPE=INV.*SVTIG=inv_copy;" "$RULES_VCF" 1
+assert_count "SVTYPE=INV" "$RULES_VCF" 3
+
+echo ""
 if ! command -v minimap2 >/dev/null 2>&1; then
     echo "=== Tests 8-9 skipped: minimap2 not in PATH ==="
     echo ""
